@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NODES, START, isResult, walk } from "../public/tree.js";
+import { NODES, START, isResult, walk } from "../docs/tree.js";
 
 test("every answer points at an existing node", () => {
   for (const [id, n] of Object.entries(NODES)) {

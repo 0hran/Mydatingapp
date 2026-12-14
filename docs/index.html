@@ -25,6 +25,15 @@
         <button id="manual-btn" class="secondary">Answer the questions myself</button>
       </div>
       <p id="status" role="status"></p>
+      <details id="key-box">
+        <summary>Use your own Anthropic API key</summary>
+        <p>Needed for automatic dating on this website. The key is saved only in this browser and sent only to Anthropic's API. Each map uses your API credits.</p>
+        <form id="key-form">
+          <input type="password" id="api-key" placeholder="sk-ant-..." autocomplete="off" />
+          <button type="submit">Save</button>
+          <button type="button" id="forget-key" class="secondary">Forget</button>
+        </form>
+      </details>
     </section>
 
     <section class="panel" id="result-panel" hidden>

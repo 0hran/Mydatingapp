@@ -745,6 +745,29 @@ Rules:
 Decision tree (JSON; "answers" maps each answer to the next node id):
 ${JSON.stringify(treeForModel)}`;
 
+export const OUTPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    map_description: { type: "string", description: "One or two sentences on what kind of map this is." },
+    steps: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          node: { type: "string" },
+          answer: { type: "string" },
+          observation: { type: "string", description: "What in the image supports this answer." },
+        },
+        required: ["node", "answer", "observation"],
+        additionalProperties: false,
+      },
+    },
+    confidence: { type: "string", enum: ["low", "medium", "high"] },
+  },
+  required: ["map_description", "steps", "confidence"],
+  additionalProperties: false,
+};
+
 const norm = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, " ").trim();
 
 /** Turn the model's [{node, answer, observation}] into walk() answers, tolerating small spelling differences. */
@@ -757,4 +780,39 @@ export function answersFromSteps(steps = []) {
     if (match) answers[step.node] = { answer: match.label, observation: step.observation, source: "ai" };
   }
   return answers;
+}
+
+/** Messages API request body for dating one map image. Used by the server and by the browser (visitor's own key). */
+export function claudeRequest({ model = "claude-opus-5-5", mediaType, data }) {
+  return {
+    model,
+    max_tokens: 16000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default", // if the model declines, the API retries on a recommended fallback model
+    thinking: { type: "adaptive" },
+    output_config: { effort: "high", format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
+    system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "image", source: { type: "base64", media_type: mediaType, data } },
+          { type: "text", text: "Date this map by walking the decision tree." },
+        ],
+      },
+    ],
+  };
+}
+
+/** Read the model's JSON answer, or throw an Error with a user-facing message. */
+export function readClaudeResponse(response) {
+  const fail = (message, status) => Object.assign(new Error(message), { status });
+  if (response.stop_reason === "refusal") throw fail("The model declined to analyze this image.", 422);
+  if (response.stop_reason === "max_tokens") throw fail("The analysis was cut off. Please try again.", 502);
+  const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw fail("Could not read the model's answer. Please try again.", 502);
+  }
 }

@@ -25,11 +25,22 @@ Then open http://localhost:3000. Without a key, only manual mode works.
 
 The same page also runs as a claude.ai artifact. There, automatic mode asks Claude from the page itself, so no API key is needed.
 
+## GitHub Pages
+
+The `docs/` folder is a complete static site. To publish it:
+
+1. On GitHub, open **Settings → Pages**.
+2. Under **Build and deployment**, choose **Deploy from a branch**, pick the branch and the **/docs** folder, and click **Save**.
+
+The site appears at `https://<owner>.github.io/<repo>/` after a minute or two. Manual mode works for everyone. For automatic
+mode, each visitor pastes their own Anthropic API key under "Use your own Anthropic API key". The key is kept only in their
+browser and sent only to Anthropic's API.
+
 Optional: `PORT` (default 3000) and `CLAUDE_MODEL` (default `claude-opus-5-5`).
 
 ## Files
 
-- `public/tree.js` – the whole flowchart as data, plus `walk()`. Used by both the browser and the server.
+- `docs/tree.js` – the whole flowchart as data, plus `walk()`. Used by both the browser and the server.
 - `server.js` – Express server; `POST /api/date-map` sends the image to Claude.
-- `public/index.html`, `app.js`, `style.css` – the page.
+- `docs/index.html`, `app.js`, `style.css` – the page.
 - `test/` – `npm test` checks that the tree is valid and walks sample paths.

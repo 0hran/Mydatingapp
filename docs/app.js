@@ -1,4 +1,7 @@
-import { NODES, SYSTEM_PROMPT, answersFromSteps, walk } from "./tree.js";
+import { NODES, SYSTEM_PROMPT, answersFromSteps, claudeRequest, readClaudeResponse, walk } from "./tree.js";
+
+const SDK_URL = "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.20.0/+esm";
+const KEY_STORE = "mapDater.apiKey";
 
 const $ = (id) => document.getElementById(id);
 const MAX_BYTES = 3.5 * 1024 * 1024; // keeps the base64 payload under the API's 5 MB image limit
@@ -63,7 +66,7 @@ $("ai-btn").addEventListener("click", async () => {
   $("ai-btn").disabled = true;
   setStatus("Studying the map… this can take a minute.");
   try {
-    const body = (await askClaudeInPage()) ?? (await askServer());
+    const body = (await askClaudeInPage()) ?? (getKey() ? await askWithOwnKey() : await askServer());
     answers = body.answers;
     meta = [body.description, body.confidence && `Confidence: ${body.confidence}.`].filter(Boolean).join(" ");
     setStatus(body.result ? "Done. You can change any answer below." : "Partly done. Please answer the remaining question(s).");
@@ -105,9 +108,49 @@ async function askServer() {
     body: JSON.stringify({ image: image.data, mediaType: image.mediaType }),
   });
   const body = await res.json().catch(() => ({}));
+  if ([404, 405, 501].includes(res.status)) {
+    $("key-box").open = true;
+    throw new Error("To date maps automatically on this website, add your Anthropic API key below.");
+  }
   if (!res.ok) throw new Error(body.error || `Server error ${res.status}`);
   return body;
 }
+
+// Static hosting (e.g. GitHub Pages): call the Claude API from the browser with the visitor's own key.
+async function askWithOwnKey() {
+  const { default: Anthropic } = await import(SDK_URL);
+  const client = new Anthropic({ apiKey: getKey(), dangerouslyAllowBrowser: true });
+  let response;
+  try {
+    response = await client.beta.messages.create(claudeRequest({ mediaType: image.mediaType, data: image.data }));
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError) throw new Error("That API key was not accepted. Check it and save it again.");
+    if (err instanceof Anthropic.RateLimitError) throw new Error("Rate limited by the API. Wait a moment and try again.");
+    if (err instanceof Anthropic.APIError) throw new Error(`API error: ${err.message}`);
+    throw err;
+  }
+  const parsed = readClaudeResponse(response);
+  const answers = answersFromSteps(parsed.steps);
+  return { answers, description: parsed.map_description, confidence: parsed.confidence, ...walk(answers) };
+}
+
+function getKey() {
+  try { return localStorage.getItem(KEY_STORE) || ""; } catch { return ""; }
+}
+
+$("key-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const key = $("api-key").value.trim();
+  if (!key) return;
+  try { localStorage.setItem(KEY_STORE, key); } catch {}
+  $("api-key").value = "";
+  setStatus(getKey() ? "Key saved in this browser." : "This browser would not save the key.", !getKey());
+});
+$("forget-key").addEventListener("click", () => {
+  try { localStorage.removeItem(KEY_STORE); } catch {}
+  setStatus("Key removed from this browser.");
+});
+if (getKey()) $("api-key").placeholder = "Key saved. Paste a new one to replace it.";
 
 $("manual-btn").addEventListener("click", () => {
   answers = {};

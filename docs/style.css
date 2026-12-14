@@ -34,3 +34,7 @@ h3 { margin: 22px 0 8px; font-size: 1rem; }
 #path .src { font-size: .72rem; padding: 1px 6px; border-radius: 10px; background: #eee; color: #555; margin-left: 6px; }
 footer { text-align: center; color: #888; font-size: .85rem; padding: 10px 24px 30px; }
 footer a { color: inherit; }
+#key-box { margin-top: 14px; font-size: .92rem; color: #444; }
+#key-box summary { cursor: pointer; }
+#key-form { display: flex; gap: 8px; flex-wrap: wrap; }
+#api-key { flex: 1 1 220px; font: inherit; font-size: 16px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 8px; }

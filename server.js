@@ -1,6 +1,6 @@
 import express from "express";
 import Anthropic from "@anthropic-ai/sdk";
-import { SYSTEM_PROMPT, answersFromSteps, walk } from "./public/tree.js";
+import { answersFromSteps, claudeRequest, readClaudeResponse, walk } from "./docs/tree.js";
 
 const PORT = process.env.PORT || 3000;
 const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
@@ -8,30 +8,7 @@ const ALLOWED_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/g
 
 const app = express();
 app.use(express.json({ limit: "25mb" }));
-app.use(express.static("public"));
-
-const OUTPUT_SCHEMA = {
-  type: "object",
-  properties: {
-    map_description: { type: "string", description: "One or two sentences on what kind of map this is." },
-    steps: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          node: { type: "string" },
-          answer: { type: "string" },
-          observation: { type: "string", description: "What in the image supports this answer." },
-        },
-        required: ["node", "answer", "observation"],
-        additionalProperties: false,
-      },
-    },
-    confidence: { type: "string", enum: ["low", "medium", "high"] },
-  },
-  required: ["map_description", "steps", "confidence"],
-  additionalProperties: false,
-};
+app.use(express.static("docs"));
 
 let client;
 function getClient() {
@@ -46,38 +23,13 @@ app.post("/api/date-map", async (req, res) => {
   }
 
   try {
-    const response = await getClient().beta.messages.create({
-      model: MODEL,
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default", // if the model declines, the API retries on a recommended fallback model
-      thinking: { type: "adaptive" },
-      output_config: {
-        effort: "high",
-        format: { type: "json_schema", schema: OUTPUT_SCHEMA },
-      },
-      system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "image", source: { type: "base64", media_type: mediaType, data: image } },
-            { type: "text", text: "Date this map by walking the decision tree." },
-          ],
-        },
-      ],
-    });
-
-    if (response.stop_reason === "refusal") {
-      return res.status(422).json({ error: "The model declined to analyze this image." });
+    const response = await getClient().beta.messages.create(claudeRequest({ model: MODEL, mediaType, data: image }));
+    let parsed;
+    try {
+      parsed = readClaudeResponse(response);
+    } catch (err) {
+      return res.status(err.status || 502).json({ error: err.message });
     }
-    if (response.stop_reason === "max_tokens") {
-      return res.status(502).json({ error: "The analysis was cut off. Please try again." });
-    }
-
-    const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-    const parsed = JSON.parse(text);
-
     const answers = answersFromSteps(parsed.steps);
     const walked = walk(answers);
     res.json({
@@ -95,9 +47,6 @@ app.post("/api/date-map", async (req, res) => {
     }
     if (err instanceof Anthropic.APIError) {
       return res.status(502).json({ error: `API error: ${err.message}` });
-    }
-    if (err instanceof SyntaxError) {
-      return res.status(502).json({ error: "Could not read the model's answer. Please try again." });
     }
     if (err?.message?.includes("credentials") || err?.message?.includes("apiKey")) {
       return res.status(401).json({ error: "No Anthropic API key on the server. Set ANTHROPIC_API_KEY." });
