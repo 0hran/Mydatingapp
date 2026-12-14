@@ -719,3 +719,42 @@ export function walk(answers) {
   }
   return { path, resultId: id, result: NODES[id] };
 }
+
+// ---------- Shared AI helpers (server and hosted page) ----------
+
+// Tree as the model sees it: questions, hints, and where each answer leads.
+const treeForModel = Object.fromEntries(
+  Object.entries(NODES).map(([id, n]) =>
+    isResult(id)
+      ? [id, { result: n.range }]
+      : [id, { question: n.q, hint: n.hint || undefined, answers: Object.fromEntries(n.a.map((x) => [x.label, x.to])) }],
+  ),
+);
+
+export const SYSTEM_PROMPT = `You date undated world maps by following a fixed decision tree (a flowchart).
+You will be shown one image. Starting at node "${START}", answer the node's question by looking carefully at the image,
+then follow the chosen answer to the next node, until you reach a node with a "result".
+
+Rules:
+- Each answer MUST be copied exactly from that node's "answers" keys.
+- Base answers on what is actually visible: labels, borders, coastlines, lakes, place names. Zoom in mentally on small text.
+- If a feature is not visible, choose the answer most consistent with the rest of the map's evidence, and say so in "observation".
+- The tree also covers physical maps, satellite photos, fantasy maps (Middle-earth, Narnia, Redwall, Discworld) and non-maps; follow it faithfully even then.
+- Record every node you visit, in order, in "steps".
+
+Decision tree (JSON; "answers" maps each answer to the next node id):
+${JSON.stringify(treeForModel)}`;
+
+const norm = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Turn the model's [{node, answer, observation}] into walk() answers, tolerating small spelling differences. */
+export function answersFromSteps(steps = []) {
+  const answers = {};
+  for (const step of steps) {
+    const node = NODES[step?.node];
+    if (!node || isResult(step.node)) continue;
+    const match = node.a.find((x) => norm(x.label) === norm(step.answer));
+    if (match) answers[step.node] = { answer: match.label, observation: step.observation, source: "ai" };
+  }
+  return answers;
+}

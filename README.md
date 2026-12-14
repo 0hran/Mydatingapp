@@ -23,6 +23,8 @@ ANTHROPIC_API_KEY=sk-ant-... npm start
 
 Then open http://localhost:3000. Without a key, only manual mode works.
 
+The same page also runs as a claude.ai artifact. There, automatic mode asks Claude from the page itself, so no API key is needed.
+
 Optional: `PORT` (default 3000) and `CLAUDE_MODEL` (default `claude-opus-5-5`).
 
 ## Files

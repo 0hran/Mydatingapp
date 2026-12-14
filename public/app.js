@@ -1,10 +1,10 @@
-import { NODES, walk } from "./tree.js";
+import { NODES, SYSTEM_PROMPT, answersFromSteps, walk } from "./tree.js";
 
 const $ = (id) => document.getElementById(id);
 const MAX_BYTES = 3.5 * 1024 * 1024; // keeps the base64 payload under the API's 5 MB image limit
 const MAX_EDGE = 7900;
 
-let image = null; // { data: base64, mediaType }
+let image = null; // { data: base64, mediaType, blob }
 let answers = {}; // nodeId -> { answer, observation?, source }
 let meta = "";
 
@@ -36,7 +36,7 @@ async function prepareImage(file, url) {
   const img = await new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = url; });
   const okType = ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type);
   if (okType && file.size <= MAX_BYTES && Math.max(img.width, img.height) <= MAX_EDGE) {
-    return { data: await toBase64(file), mediaType: file.type };
+    return { data: await toBase64(file), mediaType: file.type, blob: file };
   }
   let scale = Math.min(1, MAX_EDGE / Math.max(img.width, img.height));
   for (let attempt = 0; attempt < 6; attempt++) {
@@ -45,7 +45,7 @@ async function prepareImage(file, url) {
     canvas.height = Math.round(img.height * scale);
     canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((ok) => canvas.toBlob(ok, "image/jpeg", 0.92));
-    if (blob.size <= MAX_BYTES) return { data: await toBase64(blob), mediaType: "image/jpeg" };
+    if (blob.size <= MAX_BYTES) return { data: await toBase64(blob), mediaType: "image/jpeg", blob };
     scale *= 0.75;
   }
   throw new Error("Image too large");
@@ -63,13 +63,7 @@ $("ai-btn").addEventListener("click", async () => {
   $("ai-btn").disabled = true;
   setStatus("Studying the map… this can take a minute.");
   try {
-    const res = await fetch("/api/date-map", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: image.data, mediaType: image.mediaType }),
-    });
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.error || `Server error ${res.status}`);
+    const body = (await askClaudeInPage()) ?? (await askServer());
     answers = body.answers;
     meta = [body.description, body.confidence && `Confidence: ${body.confidence}.`].filter(Boolean).join(" ");
     setStatus(body.result ? "Done. You can change any answer below." : "Partly done. Please answer the remaining question(s).");
@@ -80,6 +74,40 @@ $("ai-btn").addEventListener("click", async () => {
     $("ai-btn").disabled = false;
   }
 });
+
+// Hosted on claude.ai: ask Claude directly from the page (no API key needed).
+async function askClaudeInPage() {
+  const sample = window.claude?.use ? await window.claude.use("sample") : null;
+  if (!sample) return null;
+  const limits = await sample.limits?.();
+  if (limits && !limits.images) return null;
+  const prompt = `${SYSTEM_PROMPT}
+
+Reply with JSON only, in this shape:
+{"map_description": "one or two sentences", "steps": [{"node": "start", "answer": "...", "observation": "..."}], "confidence": "low|medium|high"}`;
+  let parsed;
+  try {
+    parsed = await sample.json(prompt, { images: [image.blob], modelTier: "complex" });
+  } catch (err) {
+    if (err?.code === "not_granted") throw new Error("Permission to ask Claude was not given.");
+    if (err?.code === "rate_limited") throw new Error("Too many requests right now. Wait a moment and try again.");
+    throw new Error(err?.message || "Claude could not analyze this image.");
+  }
+  const answers = answersFromSteps(parsed?.steps);
+  return { answers, description: parsed?.map_description, confidence: parsed?.confidence, ...walk(answers) };
+}
+
+// Running locally: the Node server calls the Claude API with its own key.
+async function askServer() {
+  const res = await fetch("/api/date-map", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ image: image.data, mediaType: image.mediaType }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Server error ${res.status}`);
+  return body;
+}
 
 $("manual-btn").addEventListener("click", () => {
   answers = {};
