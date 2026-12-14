@@ -782,37 +782,12 @@ export function answersFromSteps(steps = []) {
   return answers;
 }
 
-/** Messages API request body for dating one map image. Used by the server and by the browser (visitor's own key). */
-export function claudeRequest({ model = "claude-opus-5-5", mediaType, data }) {
-  return {
-    model,
-    max_tokens: 16000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default", // if the model declines, the API retries on a recommended fallback model
-    thinking: { type: "adaptive" },
-    output_config: { effort: "high", format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
-    system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
-    messages: [
-      {
-        role: "user",
-        content: [
-          { type: "image", source: { type: "base64", media_type: mediaType, data } },
-          { type: "text", text: "Date this map by walking the decision tree." },
-        ],
-      },
-    ],
-  };
-}
-
-/** Read the model's JSON answer, or throw an Error with a user-facing message. */
-export function readClaudeResponse(response) {
-  const fail = (message, status) => Object.assign(new Error(message), { status });
-  if (response.stop_reason === "refusal") throw fail("The model declined to analyze this image.", 422);
-  if (response.stop_reason === "max_tokens") throw fail("The analysis was cut off. Please try again.", 502);
-  const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+/** Parse the model's JSON reply (tolerates a ```json fence). */
+export function parseModelJson(text) {
+  const clean = String(text || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "");
   try {
-    return JSON.parse(text);
+    return JSON.parse(clean);
   } catch {
-    throw fail("Could not read the model's answer. Please try again.", 502);
+    throw new Error("Could not read the model's answer. Please try again.");
   }
 }

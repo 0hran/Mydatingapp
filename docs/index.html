@@ -26,12 +26,16 @@
       </div>
       <p id="status" role="status"></p>
       <details id="key-box">
-        <summary>Use your own Anthropic API key</summary>
-        <p>Needed for automatic dating on this website. The key is saved only in this browser and sent only to Anthropic's API. Each map uses your API credits.</p>
+        <summary>Add your free Gemini API key</summary>
+        <p>Automatic dating uses Google's Gemini. Get a free key at
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>
+          (sign in with a Google account, then "Create API key"), and paste it here.</p>
+        <p>The key is saved only in this browser and sent only to Google. The free tier has daily limits, and Google may use free-tier requests to improve its products. Manual mode needs no key.</p>
         <form id="key-form">
-          <input type="password" id="api-key" placeholder="sk-ant-..." autocomplete="off" />
+          <input type="password" id="api-key" placeholder="Paste your Gemini API key" autocomplete="off" aria-label="Gemini API key" />
           <button type="submit">Save</button>
           <button type="button" id="forget-key" class="secondary">Forget</button>
+          <label class="model">Model <input id="model" autocomplete="off" spellcheck="false" /></label>
         </form>
       </details>
     </section>

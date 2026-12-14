@@ -38,3 +38,6 @@ footer a { color: inherit; }
 #key-box summary { cursor: pointer; }
 #key-form { display: flex; gap: 8px; flex-wrap: wrap; }
 #api-key { flex: 1 1 220px; font: inherit; font-size: 16px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 8px; }
+#key-box a { color: #3b6fd8; }
+#key-form .model { flex: 1 1 100%; display: flex; gap: 8px; align-items: center; color: #666; }
+#model { flex: 1; font: inherit; font-size: 16px; padding: 6px 10px; border: 1px solid #ccc; border-radius: 8px; }

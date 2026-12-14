@@ -1,7 +1,11 @@
-import { NODES, SYSTEM_PROMPT, answersFromSteps, claudeRequest, readClaudeResponse, walk } from "./tree.js";
+import { NODES, OUTPUT_SCHEMA, SYSTEM_PROMPT, answersFromSteps, parseModelJson, walk } from "./tree.js";
 
-const SDK_URL = "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.20.0/+esm";
-const KEY_STORE = "mapDater.apiKey";
+const SDK_URL = "https://cdn.jsdelivr.net/npm/@google/genai@3.9.0/+esm";
+const KEY_STORE = "mapDater.geminiKey";
+const MODEL_STORE = "mapDater.geminiModel";
+const DEFAULT_MODEL = "gemini-3.8-flash";
+const JSON_SHAPE = `Reply with JSON only, in this shape:
+{"map_description": "one or two sentences", "steps": [{"node": "start", "answer": "...", "observation": "..."}], "confidence": "low|medium|high"}`;
 
 const $ = (id) => document.getElementById(id);
 const MAX_BYTES = 3.5 * 1024 * 1024; // keeps the base64 payload under the API's 5 MB image limit
@@ -66,7 +70,7 @@ $("ai-btn").addEventListener("click", async () => {
   $("ai-btn").disabled = true;
   setStatus("Studying the map… this can take a minute.");
   try {
-    const body = (await askClaudeInPage()) ?? (getKey() ? await askWithOwnKey() : await askServer());
+    const body = (await askClaudeInPage()) ?? (await askGemini());
     answers = body.answers;
     meta = [body.description, body.confidence && `Confidence: ${body.confidence}.`].filter(Boolean).join(" ");
     setStatus(body.result ? "Done. You can change any answer below." : "Partly done. Please answer the remaining question(s).");
@@ -84,10 +88,7 @@ async function askClaudeInPage() {
   if (!sample) return null;
   const limits = await sample.limits?.();
   if (limits && !limits.images) return null;
-  const prompt = `${SYSTEM_PROMPT}
-
-Reply with JSON only, in this shape:
-{"map_description": "one or two sentences", "steps": [{"node": "start", "answer": "...", "observation": "..."}], "confidence": "low|medium|high"}`;
+  const prompt = `${SYSTEM_PROMPT}\n\n${JSON_SHAPE}`;
   let parsed;
   try {
     parsed = await sample.json(prompt, { images: [image.blob], modelTier: "complex" });
@@ -100,38 +101,59 @@ Reply with JSON only, in this shape:
   return { answers, description: parsed?.map_description, confidence: parsed?.confidence, ...walk(answers) };
 }
 
-// Running locally: the Node server calls the Claude API with its own key.
-async function askServer() {
-  const res = await fetch("/api/date-map", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image: image.data, mediaType: image.mediaType }),
-  });
-  const body = await res.json().catch(() => ({}));
-  if ([404, 405, 501].includes(res.status)) {
+// Everywhere else (GitHub Pages, local): call Gemini from the browser with the visitor's own free key.
+async function askGemini() {
+  if (!getKey()) {
     $("key-box").open = true;
-    throw new Error("To date maps automatically on this website, add your Anthropic API key below.");
+    $("api-key").focus();
+    throw new Error("To date maps automatically, add your free Gemini API key below.");
   }
-  if (!res.ok) throw new Error(body.error || `Server error ${res.status}`);
-  return body;
-}
-
-// Static hosting (e.g. GitHub Pages): call the Claude API from the browser with the visitor's own key.
-async function askWithOwnKey() {
-  const { default: Anthropic } = await import(SDK_URL);
-  const client = new Anthropic({ apiKey: getKey(), dangerouslyAllowBrowser: true });
+  const { GoogleGenAI, ApiError } = await import(SDK_URL);
+  const ai = new GoogleGenAI({ apiKey: getKey() });
+  const model = getModel();
+  const request = (withSchema) =>
+    ai.models.generateContent({
+      model,
+      contents: [
+        { inlineData: { mimeType: image.mediaType, data: image.data } },
+        { text: `Date this map by walking the decision tree. ${JSON_SHAPE}` },
+      ],
+      config: {
+        systemInstruction: SYSTEM_PROMPT,
+        responseMimeType: "application/json",
+        ...(withSchema ? { responseJsonSchema: OUTPUT_SCHEMA } : {}),
+      },
+    });
   let response;
   try {
-    response = await client.beta.messages.create(claudeRequest({ mediaType: image.mediaType, data: image.data }));
+    try {
+      response = await request(true);
+    } catch (err) {
+      // If this endpoint rejects the schema field, retry once without it (the prompt already describes the JSON).
+      if (err instanceof ApiError && err.status === 400 && !/api key/i.test(err.message)) response = await request(false);
+      else throw err;
+    }
   } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError) throw new Error("That API key was not accepted. Check it and save it again.");
-    if (err instanceof Anthropic.RateLimitError) throw new Error("Rate limited by the API. Wait a moment and try again.");
-    if (err instanceof Anthropic.APIError) throw new Error(`API error: ${err.message}`);
+    if (err instanceof ApiError) {
+      if (err.status === 400 && /api key/i.test(err.message)) throw new Error("Google did not accept that API key. Check it and save it again.");
+      if (err.status === 401 || err.status === 403) throw new Error("Google did not accept that API key. Check it and save it again.");
+      if (err.status === 404) throw new Error(`The model "${model}" was not found. Change it under the key settings below.`);
+      if (err.status === 429) throw new Error("You've hit Gemini's free-tier limit. Wait a bit (daily limits reset at midnight Pacific time) and try again.");
+      throw new Error(`Gemini error: ${err.message}`);
+    }
     throw err;
   }
-  const parsed = readClaudeResponse(response);
+  if (!response.text) {
+    const reason = response.candidates?.[0]?.finishReason || response.promptFeedback?.blockReason;
+    throw new Error(`Gemini returned no answer${reason ? ` (${reason})` : ""}. Please try again.`);
+  }
+  const parsed = parseModelJson(response.text);
   const answers = answersFromSteps(parsed.steps);
   return { answers, description: parsed.map_description, confidence: parsed.confidence, ...walk(answers) };
+}
+
+function getModel() {
+  try { return localStorage.getItem(MODEL_STORE) || DEFAULT_MODEL; } catch { return DEFAULT_MODEL; }
 }
 
 function getKey() {
@@ -141,16 +163,22 @@ function getKey() {
 $("key-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const key = $("api-key").value.trim();
-  if (!key) return;
-  try { localStorage.setItem(KEY_STORE, key); } catch {}
+  const model = $("model").value.trim() || DEFAULT_MODEL;
+  try {
+    if (key) localStorage.setItem(KEY_STORE, key);
+    localStorage.setItem(MODEL_STORE, model);
+  } catch {}
   $("api-key").value = "";
-  setStatus(getKey() ? "Key saved in this browser." : "This browser would not save the key.", !getKey());
+  if (!getKey()) return setStatus(key ? "This browser would not save the key." : "Paste a key first.", true);
+  $("api-key").placeholder = "Key saved. Paste a new one to replace it.";
+  setStatus("Saved in this browser. Now click \"Date it automatically\".");
 });
 $("forget-key").addEventListener("click", () => {
   try { localStorage.removeItem(KEY_STORE); } catch {}
   setStatus("Key removed from this browser.");
 });
 if (getKey()) $("api-key").placeholder = "Key saved. Paste a new one to replace it.";
+$("model").value = getModel();
 
 $("manual-btn").addEventListener("click", () => {
   answers = {};
