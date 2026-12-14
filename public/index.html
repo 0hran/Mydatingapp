@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Map Dater – how old is this world map?</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <h1>Map Dater</h1>
+    <p>Upload an undated world map and get the range of years it could be from.</p>
+  </header>
+
+  <main>
+    <section class="panel" id="upload-panel">
+      <label id="drop" for="file">
+        <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+        <span id="drop-text"><strong>Drop a map here</strong><br />or click to choose a PNG / JPG</span>
+        <img id="preview" alt="Uploaded map" hidden />
+      </label>
+      <div class="actions">
+        <button id="ai-btn" disabled>Date it automatically</button>
+        <button id="manual-btn" class="secondary">Answer the questions myself</button>
+      </div>
+      <p id="status" role="status"></p>
+    </section>
+
+    <section class="panel" id="result-panel" hidden>
+      <div id="result">
+        <div class="label">Possible date range</div>
+        <div id="range">—</div>
+        <div id="note"></div>
+        <div id="meta"></div>
+      </div>
+
+      <div id="question" hidden>
+        <div class="label">Next question</div>
+        <h2 id="q-text"></h2>
+        <p id="q-hint"></p>
+        <div id="q-answers"></div>
+      </div>
+
+      <h3>How we got there</h3>
+      <ol id="path"></ol>
+      <button id="reset-btn" class="secondary small">Start over</button>
+    </section>
+  </main>
+
+  <footer>
+    Decision logic based on <a href="https://xkcd.com/2480/" target="_blank" rel="noopener">xkcd #2480</a>.
+    Assumes the map is complete, labeled in English, and detailed enough.
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

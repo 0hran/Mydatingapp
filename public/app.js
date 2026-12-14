@@ -1,0 +1,161 @@
+import { NODES, walk } from "./tree.js";
+
+const $ = (id) => document.getElementById(id);
+const MAX_BYTES = 3.5 * 1024 * 1024; // keeps the base64 payload under the API's 5 MB image limit
+const MAX_EDGE = 7900;
+
+let image = null; // { data: base64, mediaType }
+let answers = {}; // nodeId -> { answer, observation?, source }
+let meta = "";
+
+// ---------- Upload ----------
+const drop = $("drop");
+$("file").addEventListener("change", (e) => e.target.files[0] && loadFile(e.target.files[0]));
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  drop.classList.remove("over");
+  if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+});
+
+async function loadFile(file) {
+  if (!file.type.startsWith("image/")) return setStatus("Please choose an image file.", true);
+  const url = URL.createObjectURL(file);
+  $("preview").src = url;
+  $("preview").hidden = false;
+  $("drop-text").hidden = true;
+  setStatus("Preparing image…");
+  image = await prepareImage(file, url);
+  $("ai-btn").disabled = false;
+  setStatus("Ready. Date it automatically, or answer the questions yourself.");
+}
+
+// Send the original if it fits; otherwise shrink it in the browser.
+async function prepareImage(file, url) {
+  const img = await new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = url; });
+  const okType = ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type);
+  if (okType && file.size <= MAX_BYTES && Math.max(img.width, img.height) <= MAX_EDGE) {
+    return { data: await toBase64(file), mediaType: file.type };
+  }
+  let scale = Math.min(1, MAX_EDGE / Math.max(img.width, img.height));
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((ok) => canvas.toBlob(ok, "image/jpeg", 0.92));
+    if (blob.size <= MAX_BYTES) return { data: await toBase64(blob), mediaType: "image/jpeg" };
+    scale *= 0.75;
+  }
+  throw new Error("Image too large");
+}
+
+const toBase64 = (blob) => new Promise((ok) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).split(",")[1]);
+  r.readAsDataURL(blob);
+});
+
+// ---------- Modes ----------
+$("ai-btn").addEventListener("click", async () => {
+  if (!image) return;
+  $("ai-btn").disabled = true;
+  setStatus("Studying the map… this can take a minute.");
+  try {
+    const res = await fetch("/api/date-map", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image: image.data, mediaType: image.mediaType }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || `Server error ${res.status}`);
+    answers = body.answers;
+    meta = [body.description, body.confidence && `Confidence: ${body.confidence}.`].filter(Boolean).join(" ");
+    setStatus(body.result ? "Done. You can change any answer below." : "Partly done. Please answer the remaining question(s).");
+    render();
+  } catch (err) {
+    setStatus(`${err.message} You can still answer the questions yourself.`, true);
+  } finally {
+    $("ai-btn").disabled = false;
+  }
+});
+
+$("manual-btn").addEventListener("click", () => {
+  answers = {};
+  meta = "";
+  setStatus(image ? "Look at your map and answer each question." : "Answer each question about your map.");
+  render();
+});
+
+$("reset-btn").addEventListener("click", () => {
+  answers = {};
+  meta = "";
+  render();
+});
+
+// ---------- Rendering ----------
+function render() {
+  $("result-panel").hidden = false;
+  const { path, result, pending } = walk(answers);
+
+  if (result) {
+    $("range").textContent = result.range;
+    $("note").textContent = result.note || "";
+  } else {
+    $("range").textContent = "…";
+    $("note").textContent = "";
+  }
+  $("meta").textContent = meta;
+
+  // Pending question
+  $("question").hidden = !pending;
+  if (pending) {
+    const node = NODES[pending];
+    $("q-text").textContent = node.q;
+    $("q-hint").textContent = node.hint || "";
+    $("q-answers").replaceChildren(
+      ...node.a.map((opt) => {
+        const b = document.createElement("button");
+        b.textContent = opt.label;
+        b.onclick = () => { answers[pending] = { answer: opt.label, source: "you" }; render(); };
+        return b;
+      }),
+    );
+  }
+
+  // Path so far, each answer editable
+  $("path").replaceChildren(
+    ...path.map((step) => {
+      const li = document.createElement("li");
+      const q = document.createElement("div");
+      q.className = "q";
+      q.textContent = step.question;
+      if (step.source) {
+        const s = document.createElement("span");
+        s.className = "src";
+        s.textContent = step.source === "ai" ? "AI" : "you";
+        q.append(s);
+      }
+      const sel = document.createElement("select");
+      for (const opt of NODES[step.id].a) {
+        const o = new Option(opt.label, opt.label, false, opt.label === step.answer);
+        sel.add(o);
+      }
+      sel.onchange = () => { answers[step.id] = { answer: sel.value, source: "you" }; render(); };
+      li.append(q, sel);
+      if (step.observation) {
+        const obs = document.createElement("div");
+        obs.className = "obs";
+        obs.textContent = step.observation;
+        li.append(obs);
+      }
+      return li;
+    }),
+  );
+}
+
+function setStatus(msg, isError = false) {
+  $("status").textContent = msg;
+  $("status").classList.toggle("error", isError);
+}
